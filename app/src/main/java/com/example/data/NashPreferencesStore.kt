@@ -25,7 +25,8 @@ class NashPreferencesStore(private val context: Context) {
         val SELECTED_PKGS = stringSetPreferencesKey("selected_packages")
         val DOWNSCALE = floatPreferencesKey("downscale_factor")
         val MINECRAFT_BLUR = booleanPreferencesKey("minecraft_pixel_blur")
-        val FORCE_WM_SIZE = booleanPreferencesKey("force_wm_size")
+        val FORCE_GAME_DRIVER = booleanPreferencesKey("force_game_driver")
+        val AUTO_ACTIVATE_LAUNCH = booleanPreferencesKey("auto_activate_launch")
         val SMOOTH_ROTATION = booleanPreferencesKey("smooth_rotation")
         val LOCK_LANDSCAPE = booleanPreferencesKey("lock_landscape")
         val GAME_MODE_PERF = booleanPreferencesKey("game_mode_perf")
@@ -43,23 +44,26 @@ class NashPreferencesStore(private val context: Context) {
         val SNAPSHOT_ANIMATOR = stringPreferencesKey("snap_animator")
         val SNAPSHOT_ACCEL_ROT = stringPreferencesKey("snap_accel_rot")
         val SNAPSHOT_USER_ROT = stringPreferencesKey("snap_user_rot")
-        val SNAPSHOT_WM_SIZE = stringPreferencesKey("snap_wm_size")
-        val SNAPSHOT_WM_DENSITY = intPreferencesKey("snap_wm_density")
+        val SNAPSHOT_UPDATABLE_DRIVER = stringPreferencesKey("snap_updatable_driver")
+        val SNAPSHOT_LEGACY_DRIVER = stringPreferencesKey("snap_legacy_driver")
     }
 
+    private val allowedPackages = FreeFireEdition.entries.map { it.packageName }.toSet()
+
     val configFlow: Flow<OptimizationConfig> = context.nashDataStore.data.map { prefs ->
+        val storedPkgs = prefs[Keys.SELECTED_PKGS]?.intersect(allowedPackages).orEmpty()
         OptimizationConfig(
-            selectedPackages = prefs[Keys.SELECTED_PKGS]
-                ?: FreeFireEdition.entries.map { it.packageName }.toSet(),
-            downscaleFactor = prefs[Keys.DOWNSCALE] ?: 0.65f,
+            selectedPackages = storedPkgs.ifEmpty { allowedPackages },
+            downscaleFactor = (prefs[Keys.DOWNSCALE] ?: 0.65f).coerceIn(0.35f, 1.0f),
             minecraftPixelBlurMode = prefs[Keys.MINECRAFT_BLUR] ?: false,
-            forceWmSizeFallback = prefs[Keys.FORCE_WM_SIZE] ?: false,
+            forceGameDriverEnabled = prefs[Keys.FORCE_GAME_DRIVER] ?: true,
+            autoActivateOnGameLaunch = prefs[Keys.AUTO_ACTIVATE_LAUNCH] ?: false,
             smoothRotationEnabled = prefs[Keys.SMOOTH_ROTATION] ?: true,
             lockLandscapeRotation = prefs[Keys.LOCK_LANDSCAPE] ?: false,
             gameModePerformanceEnabled = prefs[Keys.GAME_MODE_PERF] ?: true,
             backgroundTrimEnabled = prefs[Keys.BACKGROUND_TRIM] ?: true,
             smartThermalGuardEnabled = prefs[Keys.SMART_THERMAL_GUARD] ?: true,
-            thermalLimitCelsius = prefs[Keys.THERMAL_LIMIT] ?: 42.5f,
+            thermalLimitCelsius = (prefs[Keys.THERMAL_LIMIT] ?: 42.5f).coerceIn(40.0f, 44.5f),
             autoRestoreOnExit = prefs[Keys.AUTO_RESTORE_EXIT] ?: true,
             targetFps = prefs[Keys.TARGET_FPS] ?: 60,
             darkThemeEnabled = prefs[Keys.DARK_THEME] ?: true
@@ -71,17 +75,19 @@ class NashPreferencesStore(private val context: Context) {
     }
 
     suspend fun saveConfig(config: OptimizationConfig) {
+        val sanitizedPkgs = config.selectedPackages.intersect(allowedPackages).ifEmpty { allowedPackages }
         context.nashDataStore.edit { prefs ->
-            prefs[Keys.SELECTED_PKGS] = config.selectedPackages
-            prefs[Keys.DOWNSCALE] = config.downscaleFactor
+            prefs[Keys.SELECTED_PKGS] = sanitizedPkgs
+            prefs[Keys.DOWNSCALE] = config.downscaleFactor.coerceIn(0.35f, 1.0f)
             prefs[Keys.MINECRAFT_BLUR] = config.minecraftPixelBlurMode
-            prefs[Keys.FORCE_WM_SIZE] = config.forceWmSizeFallback
+            prefs[Keys.FORCE_GAME_DRIVER] = config.forceGameDriverEnabled
+            prefs[Keys.AUTO_ACTIVATE_LAUNCH] = config.autoActivateOnGameLaunch
             prefs[Keys.SMOOTH_ROTATION] = config.smoothRotationEnabled
             prefs[Keys.LOCK_LANDSCAPE] = config.lockLandscapeRotation
             prefs[Keys.GAME_MODE_PERF] = config.gameModePerformanceEnabled
             prefs[Keys.BACKGROUND_TRIM] = config.backgroundTrimEnabled
             prefs[Keys.SMART_THERMAL_GUARD] = config.smartThermalGuardEnabled
-            prefs[Keys.THERMAL_LIMIT] = config.thermalLimitCelsius
+            prefs[Keys.THERMAL_LIMIT] = config.thermalLimitCelsius.coerceIn(40.0f, 44.5f)
             prefs[Keys.AUTO_RESTORE_EXIT] = config.autoRestoreOnExit
             prefs[Keys.TARGET_FPS] = config.targetFps
             prefs[Keys.DARK_THEME] = config.darkThemeEnabled
@@ -100,8 +106,8 @@ class NashPreferencesStore(private val context: Context) {
             prefs[Keys.SNAPSHOT_ANIMATOR] = snapshot.animatorDurationScale
             prefs[Keys.SNAPSHOT_ACCEL_ROT] = snapshot.accelerometerRotation
             prefs[Keys.SNAPSHOT_USER_ROT] = snapshot.userRotation
-            prefs[Keys.SNAPSHOT_WM_SIZE] = snapshot.physicalWmSize
-            prefs[Keys.SNAPSHOT_WM_DENSITY] = snapshot.physicalWmDensity
+            prefs[Keys.SNAPSHOT_UPDATABLE_DRIVER] = snapshot.updatableDriverOptInApps
+            prefs[Keys.SNAPSHOT_LEGACY_DRIVER] = snapshot.legacyGameDriverOptInApps
         }
     }
 
@@ -114,8 +120,8 @@ class NashPreferencesStore(private val context: Context) {
             animatorDurationScale = prefs[Keys.SNAPSHOT_ANIMATOR] ?: "1.0",
             accelerometerRotation = prefs[Keys.SNAPSHOT_ACCEL_ROT] ?: "1",
             userRotation = prefs[Keys.SNAPSHOT_USER_ROT] ?: "0",
-            physicalWmSize = prefs[Keys.SNAPSHOT_WM_SIZE] ?: "",
-            physicalWmDensity = prefs[Keys.SNAPSHOT_WM_DENSITY] ?: 0
+            updatableDriverOptInApps = prefs[Keys.SNAPSHOT_UPDATABLE_DRIVER] ?: "",
+            legacyGameDriverOptInApps = prefs[Keys.SNAPSHOT_LEGACY_DRIVER] ?: ""
         )
     }
 

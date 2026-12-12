@@ -14,6 +14,8 @@ import com.example.data.DeviceProfileRepository
 import com.example.data.NashPreferencesStore
 import com.example.model.CommandLogEntry
 import com.example.model.DeviceProfile
+import com.example.model.GameOverlayLiveStatus
+import com.example.model.GuardianRuntimeState
 import com.example.model.InstalledGameStatus
 import com.example.model.NativeTelemetrySnapshot
 import com.example.model.OptimizationConfig
@@ -25,6 +27,7 @@ import com.example.pythonbridge.PythonAnalyzerBridge
 import com.example.service.NashGuardianService
 import com.example.shizuku.ShizukuBridgeManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,9 +46,11 @@ data class NashUiState(
     val analysis: PythonAnalysisResult = PythonAnalysisResult(),
     val config: OptimizationConfig = OptimizationConfig(),
     val installedGames: List<InstalledGameStatus> = emptyList(),
+    val liveGameOverlayStatuses: List<GameOverlayLiveStatus> = emptyList(),
     val shizukuState: ShizukuConnectionState = ShizukuConnectionState.NOT_RUNNING,
     val shizukuVersionLabel: String = "Dang kiem tra",
     val isOptimizationActive: Boolean = false,
+    val guardianRuntimeState: GuardianRuntimeState = GuardianRuntimeState.IDLE,
     val isApplying: Boolean = false,
     val statusMessage: String? = null,
     val logs: List<CommandLogEntry> = emptyList(),
@@ -60,12 +65,12 @@ class NashFlagViewModel(application: Application) : AndroidViewModel(application
     private val profileRepo = DeviceProfileRepository(appContext)
     private val prefsStore = NashPreferencesStore(appContext)
     val shizukuManager = ShizukuBridgeManager(appContext)
-    private val optimizer = FreeFireOptimizerEngine(appContext, shizukuManager, prefsStore, profileRepo)
+    private val optimizer = FreeFireOptimizerEngine(appContext, shizukuManager, prefsStore)
 
     private val _uiState = MutableStateFlow(NashUiState())
     val uiState: StateFlow<NashUiState> = _uiState.asStateFlow()
 
-    private var analysisJob: kotlinx.coroutines.Job? = null
+    private var analysisJob: Job? = null
 
     init {
         shizukuManager.register()
@@ -109,15 +114,24 @@ class NashFlagViewModel(application: Application) : AndroidViewModel(application
             ) { config, active, shizukuState, shizukuVer ->
                 Quad(config, active, shizukuState, shizukuVer)
             }.collect { (config, active, shizukuState, shizukuVer) ->
+                val guardianState = when {
+                    active -> GuardianRuntimeState.ACTIVE_SESSION
+                    config.autoActivateOnGameLaunch -> GuardianRuntimeState.STANDBY_WATCHING
+                    else -> GuardianRuntimeState.IDLE
+                }
                 _uiState.update { state ->
                     state.copy(
                         config = config,
                         isOptimizationActive = active,
+                        guardianRuntimeState = guardianState,
                         shizukuState = shizukuState,
                         shizukuVersionLabel = shizukuVer
                     )
                 }
                 refreshPythonAnalysis()
+                if (shizukuState == ShizukuConnectionState.READY && _uiState.value.liveGameOverlayStatuses.isEmpty()) {
+                    verifyLiveGameConfigs(silent = true)
+                }
             }
         }
     }
@@ -185,6 +199,10 @@ class NashFlagViewModel(application: Application) : AndroidViewModel(application
             val games = profileRepo.queryInstalledFreeFireGames()
             val usageAccess = checkUsageStatsAccess()
             _uiState.update { it.copy(installedGames = games, hasUsageStatsAccess = usageAccess) }
+            if (_uiState.value.shizukuState == ShizukuConnectionState.READY) {
+                val live = optimizer.queryLiveGameOverlayStatuses()
+                _uiState.update { it.copy(liveGameOverlayStatuses = live) }
+            }
         }
     }
 
@@ -225,6 +243,40 @@ class NashFlagViewModel(application: Application) : AndroidViewModel(application
         saveConfig(current.copy(minecraftPixelBlurMode = enabled, downscaleFactor = targetScale))
     }
 
+    fun toggleAutoActivateOnLaunch(enabled: Boolean) {
+        val updated = _uiState.value.config.copy(autoActivateOnGameLaunch = enabled)
+        saveConfig(updated)
+        viewModelScope.launch {
+            if (enabled) {
+                if (shizukuManager.state.value == ShizukuConnectionState.READY) {
+                    val stageLogs = withContext(Dispatchers.IO) {
+                        optimizer.preStagePerAppGameRules(updated)
+                    }
+                    val live = withContext(Dispatchers.IO) {
+                        optimizer.queryLiveGameOverlayStatuses()
+                    }
+                    _uiState.update {
+                        it.copy(
+                            logs = (stageLogs + it.logs).take(60),
+                            liveGameOverlayStatuses = live,
+                            statusMessage = "Da bat Tu Kich Hoat Khi Vao Free Fire (Watchdog san sang)."
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(statusMessage = "Da bat Tu Kich Hoat; hay cap quyen Shizuku de Watchdog tu chay khi mo game.")
+                    }
+                }
+                startGuardianServiceIfNeeded(updated, _uiState.value.isOptimizationActive)
+            } else {
+                if (!_uiState.value.isOptimizationActive) {
+                    stopGuardianService()
+                }
+                _uiState.update { it.copy(statusMessage = "Da tat che do Tu Kich Hoat Khi Vao Game.") }
+            }
+        }
+    }
+
     fun toggleGamePackage(pkg: String) {
         val current = _uiState.value.config
         val nextSet = current.selectedPackages.toMutableSet()
@@ -250,71 +302,140 @@ class NashFlagViewModel(application: Application) : AndroidViewModel(application
         val state = _uiState.value
         val profile = state.detectedProfile ?: return
         viewModelScope.launch {
-            if (state.shizukuState == ShizukuConnectionState.CONNECTED_UNBOUND) {
-                val ready = shizukuManager.awaitReady(2500L)
-                if (!ready) {
-                    _uiState.update { it.copy(statusMessage = "Dang ket noi Shizuku UserService, vui long thu lai sau 1 giay.") }
-                    return@launch
-                }
-            } else if (state.shizukuState != ShizukuConnectionState.READY) {
-                shizukuManager.requestShizukuPermission()
-                _uiState.update { it.copy(statusMessage = "Vui long cap quyen Shizuku de thuc thi toi uu he thong.") }
-                return@launch
-            }
+            if (!ensureShizukuReadyOrNotify()) return@launch
 
             _uiState.update { it.copy(isApplying = true, statusMessage = null) }
             val currentState = _uiState.value
             val newLogs = withContext(Dispatchers.IO) {
                 optimizer.applyOptimization(currentState.config, profile, currentState.analysis)
             }
-            startGuardianServiceIfNeeded(currentState.config)
+            val live = withContext(Dispatchers.IO) {
+                optimizer.queryLiveGameOverlayStatuses()
+            }
+            startGuardianServiceIfNeeded(currentState.config, isActiveOptimization = true)
             _uiState.update {
                 it.copy(
                     isApplying = false,
                     logs = (newLogs + it.logs).take(60),
-                    statusMessage = "Da ap dung profile ${currentState.analysis.strategyCode} qua Shizuku."
+                    liveGameOverlayStatuses = live,
+                    statusMessage = "Da ap dung lam mo chi trong Free Fire & Game Driver (${currentState.analysis.strategyCode})."
+                )
+            }
+        }
+    }
+
+    fun applyAndRelaunchGame(packageName: String) {
+        val state = _uiState.value
+        val profile = state.detectedProfile ?: return
+        val launchIntent = appContext.packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent == null) {
+            _uiState.update { it.copy(statusMessage = "Goi $packageName chua duoc cai dat tren may.") }
+            return
+        }
+
+        viewModelScope.launch {
+            if (!ensureShizukuReadyOrNotify()) return@launch
+
+            _uiState.update { it.copy(isApplying = true, statusMessage = null) }
+            val currentState = _uiState.value
+            val newLogs = withContext(Dispatchers.IO) {
+                val applyLogs = optimizer.applyOptimization(currentState.config, profile, currentState.analysis)
+                val stopLog = optimizer.forceStopForFreshSurface(packageName)
+                delay(350L)
+                listOf(stopLog) + applyLogs
+            }
+            val live = withContext(Dispatchers.IO) {
+                optimizer.queryLiveGameOverlayStatuses()
+            }
+            startGuardianServiceIfNeeded(currentState.config, isActiveOptimization = true)
+            _uiState.update {
+                it.copy(
+                    isApplying = false,
+                    logs = (newLogs + it.logs).take(60),
+                    liveGameOverlayStatuses = live,
+                    statusMessage = "Dang mo lai $packageName voi lop lam mo pixel moi."
+                )
+            }
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            appContext.startActivity(launchIntent)
+        }
+    }
+
+    fun healExternalDisplayScale() {
+        viewModelScope.launch {
+            if (!ensureShizukuReadyOrNotify()) return@launch
+            _uiState.update { it.copy(isApplying = true) }
+            val newLogs = withContext(Dispatchers.IO) {
+                optimizer.healGlobalWmOverridesExplicit()
+            }
+            _uiState.update {
+                it.copy(
+                    isApplying = false,
+                    logs = (newLogs + it.logs).take(60),
+                    statusMessage = "Da khoi phuc wm size & wm density ve man hinh vat ly goc."
+                )
+            }
+        }
+    }
+
+    fun verifyLiveGameConfigs(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (_uiState.value.shizukuState != ShizukuConnectionState.READY) {
+                if (!silent) {
+                    _uiState.update { it.copy(statusMessage = "Can quyen Shizuku de doc trang thai Game Overlay.") }
+                }
+                return@launch
+            }
+            val live = withContext(Dispatchers.IO) {
+                optimizer.queryLiveGameOverlayStatuses()
+            }
+            _uiState.update {
+                it.copy(
+                    liveGameOverlayStatuses = live,
+                    statusMessage = if (silent) it.statusMessage else "Da cap nhat trang thai Game Overlay & Game Driver thuc te."
                 )
             }
         }
     }
 
     fun restoreDefaults(reason: String = "Khoi phuc thu cong") {
-        val state = _uiState.value
         viewModelScope.launch {
-            if (state.shizukuState == ShizukuConnectionState.CONNECTED_UNBOUND) {
-                val ready = shizukuManager.awaitReady(2500L)
-                if (!ready) {
-                    _uiState.update { it.copy(statusMessage = "Dang ket noi Shizuku UserService, vui long thu lai.") }
-                    return@launch
-                }
-            } else if (state.shizukuState != ShizukuConnectionState.READY) {
-                _uiState.update { it.copy(statusMessage = "Can ket noi Shizuku de khoi phuc thong so goc.") }
-                return@launch
-            }
+            if (!ensureShizukuReadyOrNotify()) return@launch
 
             _uiState.update { it.copy(isApplying = true) }
+            val keepWatchdog = _uiState.value.config.autoActivateOnGameLaunch
             val newLogs = withContext(Dispatchers.IO) {
-                optimizer.restoreDefaults(reason)
+                optimizer.restoreDefaults(reason, keepStandbyWatchdog = keepWatchdog)
             }
-            stopGuardianService()
+            val live = withContext(Dispatchers.IO) {
+                optimizer.queryLiveGameOverlayStatuses()
+            }
+            if (!keepWatchdog) {
+                stopGuardianService()
+            }
             _uiState.update {
                 it.copy(
                     isApplying = false,
                     logs = (newLogs + it.logs).take(60),
-                    statusMessage = "Da khoi phuc toan bo thong so man hinh va nhiet ve mac dinh."
+                    liveGameOverlayStatuses = live,
+                    statusMessage = "Da khoi phuc toan bo thong so man hinh, driver va nhiet ve mac dinh."
                 )
             }
         }
     }
 
-    fun launchGame(packageName: String) {
-        val intent = appContext.packageManager.getLaunchIntentForPackage(packageName)
-        if (intent != null) {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            appContext.startActivity(intent)
-        } else {
-            _uiState.update { it.copy(statusMessage = "Goi $packageName chua duoc cai dat tren may.") }
+    private suspend fun ensureShizukuReadyOrNotify(): Boolean {
+        val st = _uiState.value.shizukuState
+        if (st == ShizukuConnectionState.READY) return true
+        if (st == ShizukuConnectionState.CONNECTED_UNBOUND) {
+            val ready = shizukuManager.awaitReady(2500L)
+            if (ready) return true
+            _uiState.update { it.copy(statusMessage = "Dang ket noi Shizuku UserService, vui long thu lai sau 1 giay.") }
+            return false
         }
+        shizukuManager.requestShizukuPermission()
+        _uiState.update { it.copy(statusMessage = "Vui long cap quyen Shizuku de thuc thi toi uu he thong.") }
+        return false
     }
 
     fun openUsageAccessSettings() {
@@ -328,8 +449,10 @@ class NashFlagViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(statusMessage = null) }
     }
 
-    private fun startGuardianServiceIfNeeded(config: OptimizationConfig) {
-        if (!config.autoRestoreOnExit && !config.smartThermalGuardEnabled) return
+    private fun startGuardianServiceIfNeeded(config: OptimizationConfig, isActiveOptimization: Boolean) {
+        val shouldRun = config.autoActivateOnGameLaunch ||
+            (isActiveOptimization && (config.autoRestoreOnExit || config.smartThermalGuardEnabled))
+        if (!shouldRun) return
         val intent = Intent(appContext, NashGuardianService::class.java).apply {
             action = NashGuardianService.ACTION_START
         }

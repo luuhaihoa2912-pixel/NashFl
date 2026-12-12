@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.model.GuardianRuntimeState
 import com.example.nativebridge.NativeTelemetryBridge
 import com.example.ui.NashUiState
 import com.example.ui.components.MetricPill
@@ -36,6 +37,7 @@ import java.util.Locale
 @Composable
 fun GuardianSystemScreen(
     state: NashUiState,
+    onToggleAutoActivate: (Boolean) -> Unit,
     onToggleAutoRestore: (Boolean) -> Unit,
     onToggleSmartThermal: (Boolean) -> Unit,
     onUpdateThermalLimit: (Float) -> Unit,
@@ -43,6 +45,11 @@ fun GuardianSystemScreen(
     modifier: Modifier = Modifier
 ) {
     val config = state.config
+    val runtimeLabel = when (state.guardianRuntimeState) {
+        GuardianRuntimeState.ACTIVE_SESSION -> "ACTIVE GUARD"
+        GuardianRuntimeState.STANDBY_WATCHING -> "STANDBY WATCH"
+        GuardianRuntimeState.IDLE -> "IDLE"
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -57,22 +64,31 @@ fun GuardianSystemScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "TU KHOI PHUC KHI THOAT GAME, BAO VE NHIET & NHAT KY",
+                    text = "TU KICH HOAT KHI VAO GAME, BAO VE NHIET & NHAT KY",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        // Auto-Restore Safety Guard
+        // Auto-Activate & Auto-Restore Safety Guard
         item {
-            NashSurfaceCard(highlighted = config.autoRestoreOnExit || config.smartThermalGuardEnabled) {
-                SectionHeaderLabel(code = "01", title = "TU DONG KHOI PHUC AN TOAN")
+            NashSurfaceCard(highlighted = config.autoActivateOnGameLaunch || config.autoRestoreOnExit) {
+                SectionHeaderLabel(code = "01", title = "TU KICH HOAT & KHOI PHUC AN TOAN")
                 Spacer(modifier = Modifier.height(8.dp))
 
                 MonochromeToggleRow(
+                    title = "Tu Kich Hoat Khi Vao Game (Watchdog)",
+                    subtitle = "Khi ban mo Free Fire, FF MAX hoac FF VN, Guardian tu dong nap lam mo pixel, Game Driver va giam giat xoay ma khong can mo app truoc.",
+                    checked = config.autoActivateOnGameLaunch,
+                    onCheckedChange = onToggleAutoActivate,
+                    testTag = "auto_activate_launch_switch"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                MonochromeToggleRow(
                     title = "Tu Khoi Phuc Khi Thoat Free Fire",
-                    subtitle = "Dich vu Guardian kiem tra tien trinh dang mo va tra lai do phan giai, hoat anh goc ngay khi ban thoat game.",
+                    subtitle = "Giam sat tien trinh dang mo va tra lai hoat anh, xoay man hinh, Game Driver goc ngay khi ban thoat game.",
                     checked = config.autoRestoreOnExit,
                     onCheckedChange = onToggleAutoRestore,
                     testTag = "auto_restore_switch"
@@ -81,7 +97,7 @@ fun GuardianSystemScreen(
 
                 MonochromeToggleRow(
                     title = "Bao Ve Nhiet Thong Minh",
-                    subtitle = "Khong ep xung khi may am; tu dong ngat thermal override va khoi phuc neu vuot nguong an toan.",
+                    subtitle = "Khong ep xung khi may am; Python danh gia toc do tang nhiet va tu ngat khi vuot nguong an toan.",
                     checked = config.smartThermalGuardEnabled,
                     onCheckedChange = onToggleSmartThermal,
                     testTag = "smart_thermal_switch"
@@ -129,9 +145,9 @@ fun GuardianSystemScreen(
                 ) {
                     Text(
                         text = if (state.hasUsageStatsAccess) {
-                            "Quyen Usage Access: DA CAP (San sang)"
+                            "Quyen Usage Access: DA CAP (San sang Watchdog)"
                         } else {
-                            "Cap Quyen Usage Access (Ho tro phat hien thoat game)"
+                            "Cap Quyen Usage Access (Ho tro tu kich hoat & thoat game)"
                         },
                         style = MaterialTheme.typography.labelMedium
                     )
@@ -170,14 +186,14 @@ fun GuardianSystemScreen(
                         modifier = Modifier.weight(1f)
                     )
                     MetricPill(
-                        label = "GITHUB CI APK",
-                        value = "Workflow Ready",
+                        label = "GUARDIAN",
+                        value = runtimeLabel,
                         modifier = Modifier.weight(1f)
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Day du an len GitHub de GitHub Actions tu dong chay tools/nash_profile_validator.py bang Python, bien dich C++ NDK + Chaquopy va xuat file APK cai dat truc tiep tren dien thoai.",
+                    text = "Day du an len GitHub de GitHub Actions tu dong chay kiem tra Python, bien dich C++ NDK + Chaquopy va xuat APK cai dat truc tiep.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -193,7 +209,7 @@ fun GuardianSystemScreen(
             item {
                 NashSurfaceCard {
                     Text(
-                        text = "Chua co lenh nao duoc thuc thi trong phien nay. Khi ban bam Kich Hoat Toi Uu, toan bo lenh va ket qua that se hien thi tai day.",
+                        text = "Chua co lenh nao duoc thuc thi trong phien nay. Khi ban bam Kich Hoat hoac vao game qua Watchdog, toan bo lenh va ket qua that se hien thi tai day.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

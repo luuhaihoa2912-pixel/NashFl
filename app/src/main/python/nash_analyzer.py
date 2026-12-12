@@ -1,13 +1,11 @@
 import json
-import math
 import statistics
 
 
 def analyze_device_headroom(payload_json: str) -> str:
     """
-    Intelligent thermal, memory, and GPU fill-rate governor executed via Chaquopy.
-    Avoids blind CPU/GPU clock pinning that accelerates thermal throttling on
-    Vivo Y17s (Helio G85, 12nm) and Vivo Y36 (SD680 / Dimensity 6020).
+    Intelligent thermal, memory, GPU fill-rate, and Game Driver governor executed via Chaquopy.
+    Strictly targets per-package rendering without touching global display resolution or DPI.
     """
     data = json.loads(payload_json)
     device_id = data.get("deviceId", "generic")
@@ -42,7 +40,7 @@ def analyze_device_headroom(payload_json: str) -> str:
     swap_pressure = min(1.0, swap_used / swap_total) if swap_total > 1.0 else 0.0
     mem_score = max(0.0, min(100.0, (free_ram_ratio * 130.0) - (swap_pressure * 30.0)))
 
-    # 3. GPU pixel workload savings from render downscale
+    # 3. GPU pixel workload savings inside game backbuffer
     gpu_savings_pct = round((1.0 - (downscale * downscale)) * 100.0, 1)
     scaled_w = max(240, int(round(native_w * downscale / 2.0) * 2))
     scaled_h = max(480, int(round(native_h * downscale / 2.0) * 2))
@@ -51,10 +49,12 @@ def analyze_device_headroom(payload_json: str) -> str:
     cpu_headroom = max(0.0, min(100.0, 100.0 - cpu_load))
     headroom_score = int(round((thermal_score * 0.45) + (mem_score * 0.35) + (cpu_headroom * 0.20)))
 
-    # 5. Smart policy decisions (NO blind clock forcing when warm!)
+    # 5. Smart policy decisions (per-package blur & driver, zero blind CPU pinning)
     allow_mild_thermal_relax = temp_c < (throttle_ceil - 3.0)
     recommend_pixel_blur = downscale <= 0.55
     recommend_trim_ram = free_ram_ratio < 0.38 or device_id == "vivo_y17s"
+    recommend_game_driver = temp_c < (throttle_ceil - 1.2)
+    driver_policy_code = "UPDATABLE_GAME_DRIVER" if recommend_game_driver else "THERMAL_SYSTEM_DRIVER"
 
     if temp_c >= throttle_ceil:
         strategy_code = "THERMAL_COOLDOWN"
@@ -87,6 +87,8 @@ def analyze_device_headroom(payload_json: str) -> str:
         "allowMildThermalRelax": allow_mild_thermal_relax,
         "recommendPixelBlur": recommend_pixel_blur,
         "recommendTrimRam": recommend_trim_ram,
+        "recommendGameDriver": recommend_game_driver,
+        "driverPolicyCode": driver_policy_code,
         "strategyCode": strategy_code,
         "recommendedDownscale": recommended_downscale,
         "recommendedFps": recommended_fps

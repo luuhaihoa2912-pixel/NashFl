@@ -20,6 +20,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -35,6 +36,7 @@ import com.example.ui.components.MinecraftPixelPreviewCanvas
 import com.example.ui.components.MonochromeToggleRow
 import com.example.ui.components.NashSurfaceCard
 import com.example.ui.components.SectionHeaderLabel
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -43,12 +45,13 @@ fun GameTunerScreen(
     onToggleGamePackage: (String) -> Unit,
     onUpdateDownscale: (Float) -> Unit,
     onToggleMinecraftBlur: (Boolean) -> Unit,
-    onToggleForceWmSize: (Boolean) -> Unit,
+    onToggleForceGameDriver: (Boolean) -> Unit,
     onToggleSmoothRotation: (Boolean) -> Unit,
     onToggleLockLandscape: (Boolean) -> Unit,
     onToggleGameMode: (Boolean) -> Unit,
     onToggleBackgroundTrim: (Boolean) -> Unit,
     onSelectTargetFps: (Int) -> Unit,
+    onVerifyLiveConfigs: () -> Unit,
     onApplyOptimization: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -67,17 +70,17 @@ fun GameTunerScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "TOI UU DO HOA PIXEL, XOAY MAN HINH & CHONG DROP FPS",
+                    text = "LAM MO PIXEL CHI TRONG GAME, GAME DRIVER & CHONG DROP FPS",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        // Target Free Fire Editions
+        // Target Free Fire Editions (strictly 3 editions)
         item {
             NashSurfaceCard {
-                SectionHeaderLabel(code = "01", title = "PHIEN BAN FREE FIRE MUC TIEU")
+                SectionHeaderLabel(code = "01", title = "3 BAN FREE FIRE MUC TIEU")
                 Spacer(modifier = Modifier.height(10.dp))
                 state.installedGames.forEachIndexed { idx, game ->
                     val checked = game.edition.packageName in config.selectedPackages
@@ -98,7 +101,7 @@ fun GameTunerScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "${game.edition.packageName} • " +
+                                text = "${game.edition.packageName}  •  " +
                                     if (game.isInstalled) "Da cai (${game.versionName ?: "OK"})" else "Chua cai tren may",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -121,14 +124,29 @@ fun GameTunerScreen(
             }
         }
 
-        // Minecraft-style Pixel Downscaler
+        // Pure Per-App Minecraft-style Pixel Downscaler
         item {
             NashSurfaceCard(highlighted = config.minecraftPixelBlurMode) {
-                SectionHeaderLabel(code = "02", title = "LAM MO DO HOA KIEU MINECRAFT")
+                SectionHeaderLabel(code = "02", title = "LAM MO DO HOA KIEU MINECRAFT (CHI TRONG GAME)")
                 Spacer(modifier = Modifier.height(8.dp))
+
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Text(
+                        text = "CACH LY HOAN TOAN: Chi thu nho bo dem GPU ben trong game Free Fire da chon qua Game Overlay & Game Manager. Man hinh dien thoai ben ngoai giu nguyen 100%, khong phong to hay thu nho.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
                 MonochromeToggleRow(
                     title = "Che Do Do Hoa Khoi Pixel",
-                    subtitle = "Ha do phan giai render GPU xuong muc khoi vuong de giam tai Adreno 610 va Mali-G52 khi giao tranh.",
+                    subtitle = "Ha do phan giai render rieng trong game xuong muc khoi vuong de giam tai GPU Adreno 610 va Mali-G52.",
                     checked = config.minecraftPixelBlurMode,
                     onCheckedChange = onToggleMinecraftBlur,
                     testTag = "minecraft_blur_switch"
@@ -139,12 +157,12 @@ fun GameTunerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "TY LE RENDER GAME",
+                        text = "TY LE RENDER TRONG GAME",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "${(config.downscaleFactor * 100).roundToInt()}% (${String.format("%.2f", config.downscaleFactor)}x)",
+                        text = "${(config.downscaleFactor * 100).roundToInt()}% (${String.format(Locale.US, "%.2f", config.downscaleFactor)}x)",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -203,26 +221,75 @@ fun GameTunerScreen(
                     effectiveSize = state.analysis.effectiveRenderSize,
                     gpuSavingsPercent = state.analysis.gpuFillSavingsPercent
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                MonochromeToggleRow(
-                    title = "Cuong Buc wm size Bo Sung",
-                    subtitle = "Dung khi Funtouch OS 13 bo qua game_overlay; tu dong reset khi thoat game.",
-                    checked = config.forceWmSizeFallback,
-                    onCheckedChange = onToggleForceWmSize,
-                    testTag = "force_wmsize_switch"
-                )
+
+                if (state.liveGameOverlayStatuses.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "TRANG THAI PER-APP THUC TE TU HE THONG",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    state.liveGameOverlayStatuses.forEach { live ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = live.edition.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${live.downscaleLabel} • ${if (live.driverOptedIn) "GameDriver ON" else "Default"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onVerifyLiveConfigs,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("verify_game_overlay_button"),
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Text(
+                        text = "Kiem Tra Trang Thai Game Overlay & Driver",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
         }
 
-        // Rotation, Frame Pacing & Memory Controls
+        // Game Driver, Rotation, Frame Pacing & Memory Controls
         item {
             NashSurfaceCard {
-                SectionHeaderLabel(code = "03", title = "XOAY MAN HINH & ON DINH FPS")
+                SectionHeaderLabel(code = "03", title = "GAME DRIVER, XOAY MAN HINH & FPS")
                 Spacer(modifier = Modifier.height(8.dp))
 
                 MonochromeToggleRow(
+                    title = "Ep Android Game Driver (Rieng Cho Game)",
+                    subtitle = "Dang ky cac goi Free Fire vao Production Game Driver giup bien dich shader muot hon (${state.analysis.driverPolicyCode}).",
+                    checked = config.forceGameDriverEnabled,
+                    onCheckedChange = onToggleForceGameDriver,
+                    testTag = "force_game_driver_switch"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                MonochromeToggleRow(
                     title = "Giam Nang Khi Xoay Ngang / Doc",
-                    subtitle = "Cat giam hoat anh SurfaceFlinger (0.25x) giup chuyen huong camera va xoay man hinh tuc thi.",
+                    subtitle = "Giam hoat anh SurfaceFlinger trong luc choi (tu khoi phuc 1.0x ngay khi thoat game).",
                     checked = config.smoothRotationEnabled,
                     onCheckedChange = onToggleSmoothRotation,
                     testTag = "smooth_rotation_switch"
@@ -231,7 +298,7 @@ fun GameTunerScreen(
 
                 MonochromeToggleRow(
                     title = "Khoa Xoay Ngang Trong Tran",
-                    subtitle = "Tat cam bien xoay tu dong de tranh giat khung hinh khi cam may nghieng.",
+                    subtitle = "Tat cam bien xoay tu dong khi dang vao tran de tranh giat khung hinh.",
                     checked = config.lockLandscapeRotation,
                     onCheckedChange = onToggleLockLandscape,
                     testTag = "lock_landscape_switch"
@@ -239,8 +306,8 @@ fun GameTunerScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 MonochromeToggleRow(
-                    title = "Android Game Mode: Performance",
-                    subtitle = "Uu tien bo dinh tuyen GameManager cho goi Free Fire da chon.",
+                    title = "Android Game Mode: Custom / Performance",
+                    subtitle = "Uu tien bo dinh tuyen GameManager va backbuffer downscale cho 3 ban Free Fire.",
                     checked = config.gameModePerformanceEnabled,
                     onCheckedChange = onToggleGameMode,
                     testTag = "game_mode_switch"
@@ -305,7 +372,7 @@ fun GameTunerScreen(
                 )
             ) {
                 Text(
-                    text = "Ap Dung Cau Hinh Free Fire Ngay",
+                    text = "Ap Dung Cau Hinh Chi Trong Free Fire",
                     style = MaterialTheme.typography.labelLarge
                 )
             }

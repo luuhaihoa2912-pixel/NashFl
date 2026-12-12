@@ -66,6 +66,8 @@ object PythonAnalyzerBridge {
                     allowMildThermalRelax = json.optBoolean("allowMildThermalRelax", true),
                     recommendPixelBlur = json.optBoolean("recommendPixelBlur", false),
                     recommendTrimRam = json.optBoolean("recommendTrimRam", false),
+                    recommendGameDriver = json.optBoolean("recommendGameDriver", true),
+                    driverPolicyCode = json.optString("driverPolicyCode", "UPDATABLE_GAME_DRIVER"),
                     strategyCode = json.optString("strategyCode", "ADAPTIVE_BALANCED"),
                     recommendedDownscale = json.optDouble("recommendedDownscale", profile.recommendedDownscale.toDouble()).toFloat(),
                     recommendedFps = json.optInt("recommendedFps", profile.recommendedFps)
@@ -73,7 +75,7 @@ object PythonAnalyzerBridge {
             }
         }
 
-        // Deterministic fallback mirroring nash_analyzer.py when running in unit tests without Chaquopy native runtime
+        // Deterministic fallback mirroring nash_analyzer.py when running in JVM tests without Chaquopy native runtime
         val scale = downscaleFactor.coerceIn(0.35f, 1.0f)
         val savings = ((1.0 - scale * scale) * 100.0).let { (it * 10.0).roundToInt() / 10.0 }
         val scaledW = ((screenWidth * scale / 2f).roundToInt() * 2).coerceAtLeast(240)
@@ -85,6 +87,7 @@ object PythonAnalyzerBridge {
         } else 75
         val cpuHeadroom = (100 - telemetry.cpuLoadPercent).coerceIn(0, 100)
         val headroom = ((thermalScore * 0.45f) + (ramScore * 0.35f) + (cpuHeadroom * 0.20f)).roundToInt()
+        val recDriver = tempC < (profile.thermalGuardCelsius - 1.2f)
 
         return PythonAnalysisResult(
             engineSource = "Adaptive Kotlin Fallback",
@@ -96,6 +99,8 @@ object PythonAnalyzerBridge {
             allowMildThermalRelax = tempC < (profile.thermalGuardCelsius - 3.0f),
             recommendPixelBlur = scale <= 0.55f,
             recommendTrimRam = ramScore < 50 || profile.id == "vivo_y17s",
+            recommendGameDriver = recDriver,
+            driverPolicyCode = if (recDriver) "UPDATABLE_GAME_DRIVER" else "THERMAL_SYSTEM_DRIVER",
             strategyCode = if (tempC >= profile.thermalGuardCelsius) "THERMAL_COOLDOWN" else "ADAPTIVE_BALANCED",
             recommendedDownscale = profile.recommendedDownscale,
             recommendedFps = profile.recommendedFps

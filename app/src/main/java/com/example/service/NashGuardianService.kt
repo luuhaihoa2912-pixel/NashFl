@@ -31,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class NashGuardianService : Service() {
 
@@ -46,10 +47,13 @@ class NashGuardianService : Service() {
 
     private lateinit var shizuku: ShizukuBridgeManager
     private lateinit var prefsStore: NashPreferencesStore
+    private lateinit var profileRepo: DeviceProfileRepository
     private lateinit var optimizer: FreeFireOptimizerEngine
 
     private val tempHistory = ArrayDeque<Float>(10)
     private var sawFreeFireInForeground = false
+    private var preStagedStandby = false
+    private var cooldownUntilMs = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -57,11 +61,11 @@ class NashGuardianService : Service() {
         shizuku = ShizukuBridgeManager(applicationContext)
         shizuku.register()
         prefsStore = NashPreferencesStore(applicationContext)
+        profileRepo = DeviceProfileRepository(applicationContext)
         optimizer = FreeFireOptimizerEngine(
             context = applicationContext,
             shizuku = shizuku,
-            prefsStore = prefsStore,
-            profileRepo = DeviceProfileRepository(applicationContext)
+            prefsStore = prefsStore
         )
     }
 
@@ -71,7 +75,7 @@ class NashGuardianService : Service() {
             return START_NOT_STICKY
         }
 
-        val notification = buildNotification("Dang giam sat nhiet do va tien trinh Free Fire")
+        val notification = buildNotification("Guardian san sang giam sat Free Fire & nhiet do")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
@@ -89,61 +93,137 @@ class NashGuardianService : Service() {
     private fun startMonitoringLoop() {
         if (monitorJob?.isActive == true) return
         monitorJob = scope.launch {
-            val ffPackages = FreeFireEdition.entries.map { it.packageName }.toSet()
+            val allFreeFirePackages = FreeFireEdition.entries.map { it.packageName }.toSet()
             var consecutiveNonGameChecks = 0
 
             while (isActive) {
-                delay(4000L)
                 val active = prefsStore.isOptimizationActiveFlow.first()
-                if (!active) {
+                val config = prefsStore.configFlow.first()
+
+                if (!active && !config.autoActivateOnGameLaunch) {
                     stopSelf()
                     break
                 }
 
-                val config = prefsStore.configFlow.first()
+                val targetPackages = config.selectedPackages.intersect(allFreeFirePackages)
+                    .ifEmpty { allFreeFirePackages }
+
+                if (!active && config.autoActivateOnGameLaunch) {
+                    // STANDBY WATCHDOG MODE
+                    if (!preStagedStandby && shizuku.awaitReady(2000L)) {
+                        optimizer.preStagePerAppGameRules(config)
+                        preStagedStandby = true
+                    }
+
+                    val now = System.currentTimeMillis()
+                    if (now >= cooldownUntilMs) {
+                        val topPkg = shizuku.queryTopPackage() ?: queryUsageStatsForegroundPkg()
+                        if (topPkg != null && topPkg in targetPackages) {
+                            val telemetry = NativeTelemetryBridge.readSnapshot(applicationContext)
+                            val profiles = profileRepo.loadProfiles()
+                            val profile = profileRepo.detectCurrentDeviceProfile(profiles, telemetry)
+                            val (w, h) = profileRepo.readPhysicalDisplaySize()
+                            val analysis = PythonAnalyzerBridge.analyzeHeadroom(
+                                context = applicationContext,
+                                profile = profile,
+                                telemetry = telemetry,
+                                downscaleFactor = config.downscaleFactor,
+                                screenWidth = w,
+                                screenHeight = h
+                            )
+
+                            if (shizuku.awaitReady(3500L)) {
+                                optimizer.applyOptimization(config, profile, analysis)
+                                sawFreeFireInForeground = true
+                                consecutiveNonGameChecks = 0
+                                updateNotification("Tu dong kich hoat cho Free Fire (${analysis.strategyCode})")
+                            }
+                        } else {
+                            updateNotification("Che do Cho Thong Minh • San sang khi vao Free Fire")
+                        }
+                    } else {
+                        updateNotification("Dang nghi mat may truoc khi kich hoat lai")
+                    }
+
+                    delay(2500L)
+                    continue
+                }
+
+                // ACTIVE SESSION GUARD MODE
+                preStagedStandby = false
+                delay(3800L)
+
+                val currentActive = prefsStore.isOptimizationActiveFlow.first()
+                val latestConfig = prefsStore.configFlow.first()
+                if (!currentActive) {
+                    if (!latestConfig.autoActivateOnGameLaunch) {
+                        stopSelf()
+                        break
+                    }
+                    continue
+                }
+
                 val snapshot = NativeTelemetryBridge.readSnapshot(applicationContext)
                 val tempC = snapshot.effectiveTempCelsius
                 if (tempHistory.size >= 8) tempHistory.removeFirst()
                 tempHistory.addLast(tempC)
 
                 // 1. Python thermal slope & ceiling evaluation
-                val shouldThermalRestore = PythonAnalyzerBridge.evaluateThermalSafety(
-                    context = applicationContext,
-                    currentTempC = tempC,
-                    thresholdC = config.thermalLimitCelsius,
-                    recentTemps = tempHistory.toList()
-                )
+                if (latestConfig.smartThermalGuardEnabled) {
+                    val shouldThermalRestore = PythonAnalyzerBridge.evaluateThermalSafety(
+                        context = applicationContext,
+                        currentTempC = tempC,
+                        thresholdC = latestConfig.thermalLimitCelsius,
+                        recentTemps = tempHistory.toList()
+                    )
 
-                if (shouldThermalRestore) {
-                    shizuku.awaitReady(3500L)
-                    optimizer.restoreDefaults("Nhiet do dat ${String.format("%.1f", tempC)}°C")
-                    updateNotification("Da tu khoi phuc: nhiet do ${String.format("%.1f", tempC)}°C")
-                    delay(1500L)
-                    stopSelf()
-                    break
+                    if (shouldThermalRestore) {
+                        shizuku.awaitReady(3500L)
+                        optimizer.restoreDefaults(
+                            reason = "Nhiet do dat ${String.format(Locale.US, "%.1f", tempC)}°C",
+                            keepStandbyWatchdog = latestConfig.autoActivateOnGameLaunch
+                        )
+                        sawFreeFireInForeground = false
+                        cooldownUntilMs = System.currentTimeMillis() + 30_000L
+                        updateNotification("Da tu khoi phuc bao ve nhiet: ${String.format(Locale.US, "%.1f", tempC)}°C")
+                        if (!latestConfig.autoActivateOnGameLaunch) {
+                            delay(1500L)
+                            stopSelf()
+                            break
+                        }
+                        continue
+                    }
                 }
 
                 // 2. Game-exit detection via Shizuku top-activity + UsageStatsManager
-                if (config.autoRestoreOnExit) {
+                if (latestConfig.autoRestoreOnExit) {
                     val topPkg = shizuku.queryTopPackage() ?: queryUsageStatsForegroundPkg()
-                    if (topPkg != null && topPkg in ffPackages) {
+                    if (topPkg != null && topPkg in allFreeFirePackages) {
                         sawFreeFireInForeground = true
                         consecutiveNonGameChecks = 0
                     } else if (sawFreeFireInForeground && topPkg != null && topPkg != packageName) {
                         consecutiveNonGameChecks++
                         if (consecutiveNonGameChecks >= 2) {
                             shizuku.awaitReady(3500L)
-                            optimizer.restoreDefaults("Da thoat Free Fire")
-                            updateNotification("Da tu khoi phuc sau khi thoat game")
-                            delay(1500L)
-                            stopSelf()
-                            break
+                            optimizer.restoreDefaults(
+                                reason = "Da thoat Free Fire",
+                                keepStandbyWatchdog = latestConfig.autoActivateOnGameLaunch
+                            )
+                            sawFreeFireInForeground = false
+                            cooldownUntilMs = System.currentTimeMillis() + 10_000L
+                            updateNotification("Da tu khoi phuc ve mac dinh sau khi thoat game")
+                            if (!latestConfig.autoActivateOnGameLaunch) {
+                                delay(1500L)
+                                stopSelf()
+                                break
+                            }
+                            continue
                         }
                     }
                 }
 
                 updateNotification(
-                    "Bao ve hoat dong • ${String.format("%.1f", tempC)}°C / ${config.thermalLimitCelsius}°C"
+                    "Dang toi uu trong game • ${String.format(Locale.US, "%.1f", tempC)}°C / ${latestConfig.thermalLimitCelsius}°C"
                 )
             }
         }
@@ -174,7 +254,7 @@ class NashGuardianService : Service() {
                 "NASH FLAG Guardian",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Giam sat nhiet do va tu dong khoi phuc khi thoat Free Fire"
+                description = "Tu kich hoat khi vao Free Fire, giam sat nhiet do va tu dong khoi phuc khi thoat game"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)

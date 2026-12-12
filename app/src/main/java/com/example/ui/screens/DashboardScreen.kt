@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Launch
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.DisplaySettings
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
@@ -47,9 +48,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.DeviceProfile
+import com.example.model.GuardianRuntimeState
 import com.example.model.ShizukuConnectionState
 import com.example.ui.NashUiState
 import com.example.ui.components.MetricPill
+import com.example.ui.components.MonochromeToggleRow
 import com.example.ui.components.NashSurfaceCard
 import com.example.ui.components.SectionHeaderLabel
 import com.example.ui.components.TelemetryRingGauge
@@ -63,7 +66,9 @@ fun DashboardScreen(
     onRefreshStatus: () -> Unit,
     onApplyOptimization: () -> Unit,
     onRestoreDefaults: () -> Unit,
-    onLaunchGame: (String) -> Unit,
+    onApplyAndLaunchGame: (String) -> Unit,
+    onToggleAutoActivate: (Boolean) -> Unit,
+    onHealDisplayScale: () -> Unit,
     onSelectProfile: (DeviceProfile) -> Unit,
     onApplyProfilePreset: (DeviceProfile) -> Unit,
     onToggleTheme: () -> Unit,
@@ -281,20 +286,32 @@ fun DashboardScreen(
             }
         }
 
-        // Primary Optimization Controls
+        // Primary Optimization Controls (Per-App Isolation + Smart Auto-Activate)
         item {
-            NashSurfaceCard(highlighted = state.isOptimizationActive) {
-                SectionHeaderLabel(
-                    code = "02",
-                    title = if (state.isOptimizationActive) "TRANG THAI: DANG TOI UU" else "DIEU KHIEN NHANH"
-                )
-                Spacer(modifier = Modifier.height(12.dp))
+            val runtimeBadge = when (state.guardianRuntimeState) {
+                GuardianRuntimeState.ACTIVE_SESSION -> "DANG TOI UU TRONG GAME"
+                GuardianRuntimeState.STANDBY_WATCHING -> "WATCHDOG DANG CHO GAME"
+                GuardianRuntimeState.IDLE -> "DIEU KHIEN NHANH"
+            }
+            NashSurfaceCard(highlighted = state.isOptimizationActive || configFlag(state.guardianRuntimeState)) {
+                SectionHeaderLabel(code = "02", title = runtimeBadge)
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Giam tai fill-rate GPU, lam nhe xoay man hinh ngang/doc va giu on dinh khung hinh khong ep xung cuc doan.",
+                    text = "Chi lam mo & ep Game Driver rieng cho 3 ban Free Fire; giu nguyen 100% man hinh dien thoai ben ngoai.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                MonochromeToggleRow(
+                    title = "Tu Kich Hoat Khi Vao Free Fire",
+                    subtitle = "Tu dong bat lam mo pixel + Game Driver khi vao game va tu tra ve mac dinh khi thoat.",
+                    checked = state.config.autoActivateOnGameLaunch,
+                    onCheckedChange = onToggleAutoActivate,
+                    testTag = "dashboard_auto_activate_switch"
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -328,7 +345,7 @@ fun DashboardScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                         }
                         Text(
-                            text = if (state.isOptimizationActive) "Cap Nhat Toi Uu" else "Kich Hoat Toi Uu",
+                            text = if (state.isOptimizationActive) "Cap Nhat" else "Kich Hoat",
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -358,20 +375,27 @@ fun DashboardScreen(
                     }
                 }
 
-                // Quick launch installed Free Fire editions
+                // Quick launch installed Free Fire editions (auto-applies + refreshes surface)
                 val installed = state.installedGames.filter { it.isInstalled }
                 AnimatedVisibility(visible = installed.isNotEmpty()) {
                     Column {
                         Spacer(modifier = Modifier.height(12.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "AP DUNG & KHOI DONG LAI GAME DE NHAN DO HOA PIXEL",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             installed.forEach { game ->
                                 OutlinedButton(
-                                    onClick = { onLaunchGame(game.edition.packageName) },
+                                    onClick = { onApplyAndLaunchGame(game.edition.packageName) },
+                                    enabled = !state.isApplying,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
@@ -380,7 +404,7 @@ fun DashboardScreen(
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                 ) {
                                     Text(
-                                        text = "Mo ${game.edition.shortCode}",
+                                        text = "Vao ${game.edition.shortCode}",
                                         style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1
                                     )
@@ -394,6 +418,29 @@ fun DashboardScreen(
                             }
                         }
                     }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onHealDisplayScale,
+                    enabled = !state.isApplying,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("heal_display_scale_button"),
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DisplaySettings,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Sua Loi Man Hinh Phong To Cu (Reset wm)",
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
         }
@@ -502,3 +549,6 @@ fun DashboardScreen(
         }
     }
 }
+
+private fun configFlag(runtimeState: GuardianRuntimeState): Boolean =
+    runtimeState == GuardianRuntimeState.STANDBY_WATCHING

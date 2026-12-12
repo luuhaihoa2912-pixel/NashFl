@@ -101,15 +101,7 @@ private fun NashFlagApp(viewModel: NashFlagViewModel) {
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
 
-    LaunchedEffect(state.statusMessage) {
-        val msg = state.statusMessage
-        if (msg != null) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.dismissStatusMessage()
-        }
-    }
-
-    val ensureNotificationAndApply: () -> Unit = {
+    val requestNotificationPermissionIfNeeded: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -119,7 +111,24 @@ private fun NashFlagApp(viewModel: NashFlagViewModel) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    LaunchedEffect(state.statusMessage) {
+        val msg = state.statusMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.dismissStatusMessage()
+        }
+    }
+
+    val ensureNotificationAndApply: () -> Unit = {
+        requestNotificationPermissionIfNeeded()
         viewModel.applySmartOptimization()
+    }
+
+    val ensureNotificationAndToggleAutoActivate: (Boolean) -> Unit = { enabled ->
+        if (enabled) requestNotificationPermissionIfNeeded()
+        viewModel.toggleAutoActivateOnLaunch(enabled)
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -239,7 +248,12 @@ private fun NashFlagApp(viewModel: NashFlagViewModel) {
                                 onRefreshStatus = viewModel::refreshAllStatus,
                                 onApplyOptimization = ensureNotificationAndApply,
                                 onRestoreDefaults = { viewModel.restoreDefaults() },
-                                onLaunchGame = viewModel::launchGame,
+                                onApplyAndLaunchGame = { pkg ->
+                                    requestNotificationPermissionIfNeeded()
+                                    viewModel.applyAndRelaunchGame(pkg)
+                                },
+                                onToggleAutoActivate = ensureNotificationAndToggleAutoActivate,
+                                onHealDisplayScale = viewModel::healExternalDisplayScale,
                                 onSelectProfile = viewModel::selectInspectedProfile,
                                 onApplyProfilePreset = viewModel::applyProfilePreset,
                                 onToggleTheme = {
@@ -253,8 +267,8 @@ private fun NashFlagApp(viewModel: NashFlagViewModel) {
                                 onToggleGamePackage = viewModel::toggleGamePackage,
                                 onUpdateDownscale = viewModel::updateDownscaleFactor,
                                 onToggleMinecraftBlur = viewModel::toggleMinecraftPixelMode,
-                                onToggleForceWmSize = { enabled ->
-                                    viewModel.updateConfig { it.copy(forceWmSizeFallback = enabled) }
+                                onToggleForceGameDriver = { enabled ->
+                                    viewModel.updateConfig { it.copy(forceGameDriverEnabled = enabled) }
                                 },
                                 onToggleSmoothRotation = { enabled ->
                                     viewModel.updateConfig { it.copy(smoothRotationEnabled = enabled) }
@@ -271,12 +285,14 @@ private fun NashFlagApp(viewModel: NashFlagViewModel) {
                                 onSelectTargetFps = { fps ->
                                     viewModel.updateConfig { it.copy(targetFps = fps) }
                                 },
+                                onVerifyLiveConfigs = { viewModel.verifyLiveGameConfigs(silent = false) },
                                 onApplyOptimization = ensureNotificationAndApply
                             )
                         }
                         composable(NashRoute.GUARDIAN.route) {
                             GuardianSystemScreen(
                                 state = state,
+                                onToggleAutoActivate = ensureNotificationAndToggleAutoActivate,
                                 onToggleAutoRestore = { enabled ->
                                     viewModel.updateConfig { it.copy(autoRestoreOnExit = enabled) }
                                 },

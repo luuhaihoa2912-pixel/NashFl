@@ -16,6 +16,13 @@ data class InstalledGameStatus(
     val versionName: String? = null
 )
 
+data class GameOverlayLiveStatus(
+    val edition: FreeFireEdition,
+    val modeLabel: String = "Chua kiem tra",
+    val downscaleLabel: String = "--",
+    val driverOptedIn: Boolean = false
+)
+
 data class DeviceProfile(
     val id: String,
     val displayName: String,
@@ -76,6 +83,8 @@ data class PythonAnalysisResult(
     val allowMildThermalRelax: Boolean = true,
     val recommendPixelBlur: Boolean = false,
     val recommendTrimRam: Boolean = false,
+    val recommendGameDriver: Boolean = true,
+    val driverPolicyCode: String = "UPDATABLE_GAME_DRIVER",
     val strategyCode: String = "ADAPTIVE_BALANCED",
     val recommendedDownscale: Float = 0.70f,
     val recommendedFps: Int = 60
@@ -90,11 +99,18 @@ enum class ShizukuConnectionState {
     READY
 }
 
+enum class GuardianRuntimeState {
+    IDLE,
+    STANDBY_WATCHING,
+    ACTIVE_SESSION
+}
+
 data class OptimizationConfig(
     val selectedPackages: Set<String> = FreeFireEdition.entries.map { it.packageName }.toSet(),
     val downscaleFactor: Float = 0.65f,
     val minecraftPixelBlurMode: Boolean = false,
-    val forceWmSizeFallback: Boolean = false,
+    val forceGameDriverEnabled: Boolean = true,
+    val autoActivateOnGameLaunch: Boolean = false,
     val smoothRotationEnabled: Boolean = true,
     val lockLandscapeRotation: Boolean = false,
     val gameModePerformanceEnabled: Boolean = true,
@@ -113,8 +129,8 @@ data class OriginalSystemSnapshot(
     val animatorDurationScale: String = "1.0",
     val accelerometerRotation: String = "1",
     val userRotation: String = "0",
-    val physicalWmSize: String = "",
-    val physicalWmDensity: Int = 0
+    val updatableDriverOptInApps: String = "",
+    val legacyGameDriverOptInApps: String = ""
 )
 
 data class CommandLogEntry(
