@@ -1,0 +1,6 @@
+{
+  "name": "NASH FLAG",
+  "description": "Smart monochrome performance and Free Fire optimizer for Vivo Y17s and Vivo Y36 powered by Kotlin, C++ NDK, Python, and Shizuku.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

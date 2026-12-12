@@ -1,0 +1,53 @@
+[
+  {
+    "id": "vivo_y17s",
+    "displayName": "Vivo Y17s",
+    "modelPatterns": ["V2310", "Y17s", "PD2317"],
+    "boardPatterns": ["mt6768", "mt6769", "helio", "g85"],
+    "socName": "MediaTek Helio G85 (12nm)",
+    "gpuName": "ARM Mali-G52 MC2",
+    "ramSummary": "4GB / 6GB LPDDR4X",
+    "nativeResolution": "720x1612",
+    "refreshRateHz": 60,
+    "thermalGuardCelsius": 41.5,
+    "recommendedDownscale": 0.65,
+    "minecraftBlurDownscale": 0.45,
+    "recommendedFps": 60,
+    "primaryBottleneck": "12nm thermal headroom, Mali-G52 fill-rate, and Funtouch OS background RAM pressure",
+    "tuningNotes": "Prioritizes selective background RAM trimming, 0.25x transition animations for instant portrait/landscape rotation, and 65% GPU render scaling without unsafe thermal override."
+  },
+  {
+    "id": "vivo_y36_4g",
+    "displayName": "Vivo Y36 (4G)",
+    "modelPatterns": ["V2247", "Y36"],
+    "boardPatterns": ["bengal", "khaje", "sm6225", "qcom"],
+    "socName": "Qualcomm Snapdragon 680 (6nm)",
+    "gpuName": "Adreno 610",
+    "ramSummary": "8GB LPDDR4X",
+    "nativeResolution": "1080x2388",
+    "refreshRateHz": 90,
+    "thermalGuardCelsius": 43.0,
+    "recommendedDownscale": 0.65,
+    "minecraftBlurDownscale": 0.40,
+    "recommendedFps": 60,
+    "primaryBottleneck": "FHD+ (1080x2388) pixel count (2.25x HD+) overloading entry-level Adreno 610 GPU",
+    "tuningNotes": "Reduces Free Fire render backbuffer to ~702x1552 (57% lower GPU fill-rate) and stabilizes 60 FPS frame pacing so Adreno 610 never chokes during rotation or close-range combat."
+  },
+  {
+    "id": "vivo_y36_5g",
+    "displayName": "Vivo Y36 (5G)",
+    "modelPatterns": ["V2248", "Y36 5G"],
+    "boardPatterns": ["mt6833", "dimensity"],
+    "socName": "MediaTek Dimensity 6020 (7nm)",
+    "gpuName": "ARM Mali-G57 MC2",
+    "ramSummary": "8GB LPDDR4X",
+    "nativeResolution": "1080x2388",
+    "refreshRateHz": 90,
+    "thermalGuardCelsius": 43.0,
+    "recommendedDownscale": 0.75,
+    "minecraftBlurDownscale": 0.45,
+    "recommendedFps": 90,
+    "primaryBottleneck": "FHD+ buffer overhead during fast camera swings and Funtouch OS power-saving throttling",
+    "tuningNotes": "Uses Android Game Mode performance flag with 75% downscale and fast orientation buffer transitions for smooth 60-90Hz responsiveness."
+  }
+]
