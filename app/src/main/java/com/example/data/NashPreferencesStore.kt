@@ -42,7 +42,9 @@ class NashPreferencesStore(private val context: Context) {
         val SNAPSHOT_TRANS_ANIM = stringPreferencesKey("snap_trans_anim")
         val SNAPSHOT_ANIMATOR = stringPreferencesKey("snap_animator")
         val SNAPSHOT_ACCEL_ROT = stringPreferencesKey("snap_accel_rot")
+        val SNAPSHOT_USER_ROT = stringPreferencesKey("snap_user_rot")
         val SNAPSHOT_WM_SIZE = stringPreferencesKey("snap_wm_size")
+        val SNAPSHOT_WM_DENSITY = intPreferencesKey("snap_wm_density")
     }
 
     val configFlow: Flow<OptimizationConfig> = context.nashDataStore.data.map { prefs ->
@@ -97,7 +99,9 @@ class NashPreferencesStore(private val context: Context) {
             prefs[Keys.SNAPSHOT_TRANS_ANIM] = snapshot.transitionAnimationScale
             prefs[Keys.SNAPSHOT_ANIMATOR] = snapshot.animatorDurationScale
             prefs[Keys.SNAPSHOT_ACCEL_ROT] = snapshot.accelerometerRotation
+            prefs[Keys.SNAPSHOT_USER_ROT] = snapshot.userRotation
             prefs[Keys.SNAPSHOT_WM_SIZE] = snapshot.physicalWmSize
+            prefs[Keys.SNAPSHOT_WM_DENSITY] = snapshot.physicalWmDensity
         }
     }
 
@@ -109,7 +113,9 @@ class NashPreferencesStore(private val context: Context) {
             transitionAnimationScale = prefs[Keys.SNAPSHOT_TRANS_ANIM] ?: "1.0",
             animatorDurationScale = prefs[Keys.SNAPSHOT_ANIMATOR] ?: "1.0",
             accelerometerRotation = prefs[Keys.SNAPSHOT_ACCEL_ROT] ?: "1",
-            physicalWmSize = prefs[Keys.SNAPSHOT_WM_SIZE] ?: ""
+            userRotation = prefs[Keys.SNAPSHOT_USER_ROT] ?: "0",
+            physicalWmSize = prefs[Keys.SNAPSHOT_WM_SIZE] ?: "",
+            physicalWmDensity = prefs[Keys.SNAPSHOT_WM_DENSITY] ?: 0
         )
     }
 

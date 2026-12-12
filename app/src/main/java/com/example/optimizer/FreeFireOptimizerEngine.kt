@@ -32,24 +32,36 @@ class FreeFireOptimizerEngine(
         val logs = mutableListOf<CommandLogEntry>()
 
         // 1. Capture baseline settings if not captured yet so Auto-Restore is exact
-        val existingSnapshot = prefsStore.getOriginalSnapshot()
-        if (!existingSnapshot.captured) {
+        var snapshot = prefsStore.getOriginalSnapshot()
+        if (!snapshot.captured) {
             val winScale = sanitizeFloatSetting(shizuku.executeCommand("settings get global window_animation_scale").getOrNull(), "1.0")
             val transScale = sanitizeFloatSetting(shizuku.executeCommand("settings get global transition_animation_scale").getOrNull(), "1.0")
             val animScale = sanitizeFloatSetting(shizuku.executeCommand("settings get global animator_duration_scale").getOrNull(), "1.0")
-            val accelRot = sanitizeIntSetting(shizuku.executeCommand("settings get system accelerometer_rotation").getOrNull(), "1")
+            val accelRot = sanitizeIntSetting(shizuku.executeCommand("settings get system accelerometer_rotation").getOrNull(), "1", 0..1)
+            val userRot = sanitizeIntSetting(shizuku.executeCommand("settings get system user_rotation").getOrNull(), "0", 0..3)
             val wmOut = shizuku.executeCommand("wm size").getOrNull().orEmpty()
-            prefsStore.saveOriginalSnapshot(
-                OriginalSystemSnapshot(
-                    captured = true,
-                    windowAnimationScale = winScale,
-                    transitionAnimationScale = transScale,
-                    animatorDurationScale = animScale,
-                    accelerometerRotation = accelRot,
-                    physicalWmSize = wmOut
+            val densityOut = shizuku.executeCommand("wm density").getOrNull().orEmpty()
+            val parsedDensity = parsePhysicalDensity(densityOut)
+                ?: context.resources.displayMetrics.densityDpi
+
+            snapshot = OriginalSystemSnapshot(
+                captured = true,
+                windowAnimationScale = winScale,
+                transitionAnimationScale = transScale,
+                animatorDurationScale = animScale,
+                accelerometerRotation = accelRot,
+                userRotation = userRot,
+                physicalWmSize = wmOut,
+                physicalWmDensity = parsedDensity
+            )
+            prefsStore.saveOriginalSnapshot(snapshot)
+            logs.add(
+                logEntry(
+                    "Snapshot cau hinh goc",
+                    true,
+                    "Anim=$winScale/$transScale/$animScale Rot=$accelRot/$userRot DPI=$parsedDensity"
                 )
             )
-            logs.add(logEntry("Snapshot cau hinh goc", true, "Anim=$winScale/$transScale/$animScale Rot=$accelRot"))
         }
 
         val effectiveDownscale = if (config.minecraftPixelBlurMode) {
@@ -68,10 +80,12 @@ class FreeFireOptimizerEngine(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val overlayValue = "mode=2,downscaleFactor=$scaleStr,fps=${config.targetFps}"
                 logs.add(runLogged("device_config put game_overlay $pkg $overlayValue"))
-                if (effectiveDownscale < 0.99f) {
-                    logs.add(runLogged("cmd game downscale $scaleStr $pkg"))
-                } else {
-                    logs.add(runLogged("cmd game downscale disable $pkg"))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    if (effectiveDownscale < 0.99f) {
+                        logs.add(runLogged("cmd game downscale $scaleStr $pkg"))
+                    } else {
+                        logs.add(runLogged("cmd game downscale disable $pkg"))
+                    }
                 }
                 if (config.gameModePerformanceEnabled) {
                     logs.add(runLogged("cmd game mode performance $pkg"))
@@ -82,12 +96,20 @@ class FreeFireOptimizerEngine(
             logs.add(runLogged("am set-standby-bucket $pkg active"))
         }
 
-        // 3. Optional wm size scaling fallback for extreme Minecraft pixel mode on Funtouch OS
+        // 3. Optional wm size + proportional wm density scaling fallback for extreme Minecraft pixel mode
         if (config.forceWmSizeFallback && effectiveDownscale < 0.95f) {
             val (w, h) = profileRepo.readPhysicalDisplaySize()
-            val targetW = ((w * effectiveDownscale) / 2f).roundToInt() * 2
-            val targetH = ((h * effectiveDownscale) / 2f).roundToInt() * 2
-            logs.add(runLogged("wm size ${targetW.coerceAtLeast(360)}x${targetH.coerceAtLeast(720)}"))
+            val targetW = (((w * effectiveDownscale) / 2f).roundToInt() * 2).coerceAtLeast(360)
+            val targetH = (((h * effectiveDownscale) / 2f).roundToInt() * 2).coerceAtLeast(720)
+            val baseDensity = snapshot.physicalWmDensity.takeIf { it > 0 }
+                ?: context.resources.displayMetrics.densityDpi
+            val scaledDensity = (baseDensity * effectiveDownscale).roundToInt().coerceIn(160, baseDensity)
+            logs.add(runLogged("wm size ${targetW}x${targetH}"))
+            logs.add(runLogged("wm density $scaledDensity"))
+        } else if (!config.forceWmSizeFallback) {
+            // Ensure leftover wm overrides are cleared if user disabled the fallback toggle
+            logs.add(runLogged("wm size reset"))
+            logs.add(runLogged("wm density reset"))
         }
 
         // 4. Reduce orientation/rotation stutter & UI jank
@@ -103,9 +125,9 @@ class FreeFireOptimizerEngine(
             logs.add(runLogged("settings put system user_rotation 1"))
         }
 
-        // 5. Intelligent background memory trim (never blind kill-all of active UI)
+        // 5. Selective background memory trim excluding Free Fire, Shizuku, and NASH FLAG
         if (config.backgroundTrimEnabled || analysis.recommendTrimRam) {
-            logs.add(runLogged("am kill-all"))
+            logs.add(trimBackgroundAppsSafely())
             logs.add(runLogged("cmd package trim-caches 512M"))
         }
 
@@ -129,12 +151,15 @@ class FreeFireOptimizerEngine(
         for (edition in FreeFireEdition.entries) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 logs.add(runLogged("cmd game mode standard ${edition.packageName}"))
-                logs.add(runLogged("cmd game downscale disable ${edition.packageName}"))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    logs.add(runLogged("cmd game downscale disable ${edition.packageName}"))
+                }
                 logs.add(runLogged("device_config delete game_overlay ${edition.packageName}"))
             }
         }
 
         logs.add(runLogged("wm size reset"))
+        logs.add(runLogged("wm density reset"))
         logs.add(runLogged("cmd thermalservice reset"))
 
         if (snapshot.captured) {
@@ -142,11 +167,13 @@ class FreeFireOptimizerEngine(
             logs.add(runLogged("settings put global transition_animation_scale ${snapshot.transitionAnimationScale}"))
             logs.add(runLogged("settings put global animator_duration_scale ${snapshot.animatorDurationScale}"))
             logs.add(runLogged("settings put system accelerometer_rotation ${snapshot.accelerometerRotation}"))
+            logs.add(runLogged("settings put system user_rotation ${snapshot.userRotation}"))
         } else {
             logs.add(runLogged("settings put global window_animation_scale 1.0"))
             logs.add(runLogged("settings put global transition_animation_scale 1.0"))
             logs.add(runLogged("settings put global animator_duration_scale 1.0"))
             logs.add(runLogged("settings put system accelerometer_rotation 1"))
+            logs.add(runLogged("settings put system user_rotation 0"))
         }
 
         logs.add(logEntry("Auto-Restore: $reason", true, "Da tra thong so he thong ve mac dinh"))
@@ -154,10 +181,37 @@ class FreeFireOptimizerEngine(
         return logs
     }
 
+    private suspend fun trimBackgroundAppsSafely(): CommandLogEntry {
+        val protectedPkgs = buildSet {
+            add(context.packageName)
+            add("moe.shizuku.privileged.api")
+            FreeFireEdition.entries.forEach { add(it.packageName) }
+        }
+        val thirdPartyRes = shizuku.executeCommand("pm list packages -3")
+        val packages = thirdPartyRes.getOrNull()
+            ?.lineSequence()
+            ?.map { it.removePrefix("package:").trim() }
+            ?.filter { it.isNotEmpty() && it !in protectedPkgs }
+            ?.take(25)
+            ?.toList()
+            .orEmpty()
+
+        if (packages.isEmpty()) {
+            return logEntry("Selective RAM Trim", true, "Khong co goi nen can don")
+        }
+
+        var trimmed = 0
+        for (pkg in packages) {
+            val res = shizuku.executeCommand("am kill $pkg")
+            if (res.isSuccess) trimmed++
+        }
+        return logEntry("Selective RAM Trim (${packages.size} goi)", true, "Da giai phong cache nen an toan ($trimmed/${packages.size})")
+    }
+
     private suspend fun runLogged(command: String): CommandLogEntry {
         val res = shizuku.executeCommand(command)
         val out = res.getOrElse { it.message ?: "Loi thuc thi" }
-        val ok = res.isSuccess && !out.startsWith("ERR:")
+        val ok = res.isSuccess && !out.startsWith("ERR:") && !out.startsWith("EXIT(")
         return logEntry(command, ok, out)
     }
 
@@ -170,13 +224,19 @@ class FreeFireOptimizerEngine(
         )
     }
 
+    private fun parsePhysicalDensity(raw: String): Int? {
+        val regex = Regex("""Physical density:\s*(\d+)""")
+        return regex.find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""\b(\d{3})\b""").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
     private fun sanitizeFloatSetting(raw: String?, default: String): String {
         val clean = raw?.trim()?.toFloatOrNull()
         return if (clean != null && clean in 0f..5f) clean.toString() else default
     }
 
-    private fun sanitizeIntSetting(raw: String?, default: String): String {
+    private fun sanitizeIntSetting(raw: String?, default: String, range: IntRange): String {
         val clean = raw?.trim()?.toIntOrNull()
-        return if (clean != null && (clean == 0 || clean == 1)) clean.toString() else default
+        return if (clean != null && clean in range) clean.toString() else default
     }
 }

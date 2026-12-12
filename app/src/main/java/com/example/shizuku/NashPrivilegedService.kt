@@ -45,9 +45,13 @@ class NashPrivilegedService : INashPrivilegedService.Stub {
     }
 
     override fun getTopActivityPackage(): String {
-        val out = runShell("dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -n 2")
+        val winOut = runShell("dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' | head -n 3")
         val regex = Regex("""([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/""")
-        return regex.find(out)?.groupValues?.getOrNull(1).orEmpty()
+        val fromWindow = regex.find(winOut)?.groupValues?.getOrNull(1)
+        if (!fromWindow.isNullOrBlank()) return fromWindow
+
+        val actOut = runShell("dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -n 2")
+        return regex.find(actOut)?.groupValues?.getOrNull(1).orEmpty()
     }
 
     override fun readSystemProperty(key: String?): String {

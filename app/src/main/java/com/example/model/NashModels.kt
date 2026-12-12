@@ -112,7 +112,9 @@ data class OriginalSystemSnapshot(
     val transitionAnimationScale: String = "1.0",
     val animatorDurationScale: String = "1.0",
     val accelerometerRotation: String = "1",
-    val physicalWmSize: String = ""
+    val userRotation: String = "0",
+    val physicalWmSize: String = "",
+    val physicalWmDensity: Int = 0
 )
 
 data class CommandLogEntry(

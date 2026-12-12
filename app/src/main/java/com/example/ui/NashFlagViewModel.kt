@@ -65,6 +65,8 @@ class NashFlagViewModel(application: Application) : AndroidViewModel(application
     private val _uiState = MutableStateFlow(NashUiState())
     val uiState: StateFlow<NashUiState> = _uiState.asStateFlow()
 
+    private var analysisJob: kotlinx.coroutines.Job? = null
+
     init {
         shizukuManager.register()
         loadInitialStaticData()
@@ -135,17 +137,12 @@ class NashFlagViewModel(application: Application) : AndroidViewModel(application
                     screenWidth = currentState.nativeWidth,
                     screenHeight = currentState.nativeHeight
                 )
-                val games = profileRepo.queryInstalledFreeFireGames()
-                val usageAccess = checkUsageStatsAccess()
-
                 _uiState.update {
                     it.copy(
                         telemetry = snapshot,
                         detectedProfile = profile,
                         inspectedProfile = it.inspectedProfile ?: profile,
-                        analysis = analysis,
-                        installedGames = games,
-                        hasUsageStatsAccess = usageAccess
+                        analysis = analysis
                     )
                 }
                 delay(1800L)
@@ -154,7 +151,9 @@ class NashFlagViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun refreshPythonAnalysis() {
-        viewModelScope.launch(Dispatchers.IO) {
+        analysisJob?.cancel()
+        analysisJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(80L)
             val state = _uiState.value
             val profile = state.detectedProfile ?: return@launch
             val analysis = PythonAnalyzerBridge.analyzeHeadroom(
@@ -249,23 +248,31 @@ class NashFlagViewModel(application: Application) : AndroidViewModel(application
 
     fun applySmartOptimization() {
         val state = _uiState.value
-        if (state.shizukuState != ShizukuConnectionState.READY) {
-            shizukuManager.requestShizukuPermission()
-            _uiState.update { it.copy(statusMessage = "Vui long cap quyen Shizuku de thuc thi toi uu he thong.") }
-            return
-        }
         val profile = state.detectedProfile ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isApplying = true, statusMessage = null) }
-            val newLogs = withContext(Dispatchers.IO) {
-                optimizer.applyOptimization(state.config, profile, state.analysis)
+            if (state.shizukuState == ShizukuConnectionState.CONNECTED_UNBOUND) {
+                val ready = shizukuManager.awaitReady(2500L)
+                if (!ready) {
+                    _uiState.update { it.copy(statusMessage = "Dang ket noi Shizuku UserService, vui long thu lai sau 1 giay.") }
+                    return@launch
+                }
+            } else if (state.shizukuState != ShizukuConnectionState.READY) {
+                shizukuManager.requestShizukuPermission()
+                _uiState.update { it.copy(statusMessage = "Vui long cap quyen Shizuku de thuc thi toi uu he thong.") }
+                return@launch
             }
-            startGuardianServiceIfNeeded(state.config)
+
+            _uiState.update { it.copy(isApplying = true, statusMessage = null) }
+            val currentState = _uiState.value
+            val newLogs = withContext(Dispatchers.IO) {
+                optimizer.applyOptimization(currentState.config, profile, currentState.analysis)
+            }
+            startGuardianServiceIfNeeded(currentState.config)
             _uiState.update {
                 it.copy(
                     isApplying = false,
                     logs = (newLogs + it.logs).take(60),
-                    statusMessage = "Da ap dung profile ${state.analysis.strategyCode} qua Shizuku."
+                    statusMessage = "Da ap dung profile ${currentState.analysis.strategyCode} qua Shizuku."
                 )
             }
         }
@@ -273,11 +280,18 @@ class NashFlagViewModel(application: Application) : AndroidViewModel(application
 
     fun restoreDefaults(reason: String = "Khoi phuc thu cong") {
         val state = _uiState.value
-        if (state.shizukuState != ShizukuConnectionState.READY) {
-            _uiState.update { it.copy(statusMessage = "Can ket noi Shizuku de khoi phuc thong so goc.") }
-            return
-        }
         viewModelScope.launch {
+            if (state.shizukuState == ShizukuConnectionState.CONNECTED_UNBOUND) {
+                val ready = shizukuManager.awaitReady(2500L)
+                if (!ready) {
+                    _uiState.update { it.copy(statusMessage = "Dang ket noi Shizuku UserService, vui long thu lai.") }
+                    return@launch
+                }
+            } else if (state.shizukuState != ShizukuConnectionState.READY) {
+                _uiState.update { it.copy(statusMessage = "Can ket noi Shizuku de khoi phuc thong so goc.") }
+                return@launch
+            }
+
             _uiState.update { it.copy(isApplying = true) }
             val newLogs = withContext(Dispatchers.IO) {
                 optimizer.restoreDefaults(reason)

@@ -194,6 +194,25 @@ class ShizukuBridgeManager(private val appContext: Context) {
         }
     }
 
+    suspend fun awaitReady(timeoutMs: Long = 3500L): Boolean {
+        if (userService != null && isServiceBound) return true
+        refreshStatus(autoPrompt = false)
+        return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            while (userService == null || !isServiceBound) {
+                val s = _state.value
+                if (s == ShizukuConnectionState.NOT_INSTALLED ||
+                    s == ShizukuConnectionState.NOT_RUNNING ||
+                    s == ShizukuConnectionState.PERMISSION_DENIED ||
+                    s == ShizukuConnectionState.PERMISSION_REQUIRED
+                ) {
+                    return@withTimeoutOrNull false
+                }
+                kotlinx.coroutines.delay(150L)
+            }
+            true
+        } ?: false
+    }
+
     suspend fun executeCommand(command: String): Result<String> = withContext(Dispatchers.IO) {
         val svc = userService
         if (svc != null && isServiceBound) {

@@ -8,10 +8,11 @@ plugins {
 }
 
 val sdkRoot = System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME")
-val hasNdkAndCmake =
-  sdkRoot != null &&
-    file("$sdkRoot/ndk").listFiles()?.isNotEmpty() == true &&
-    file("$sdkRoot/cmake").listFiles()?.isNotEmpty() == true
+val ndkDirs = sdkRoot?.let { file("$it/ndk").listFiles()?.filter { d -> d.isDirectory } }.orEmpty()
+val cmakeDirs = sdkRoot?.let { file("$it/cmake").listFiles()?.filter { d -> d.isDirectory } }.orEmpty()
+val hasNdkAndCmake = ndkDirs.isNotEmpty() && cmakeDirs.isNotEmpty()
+val resolvedCmakeVersion =
+  cmakeDirs.firstOrNull { it.name == "3.22.1" }?.name ?: cmakeDirs.firstOrNull()?.name
 
 android {
   namespace = "com.example"
@@ -39,11 +40,11 @@ android {
     }
   }
 
-  if (hasNdkAndCmake) {
+  if (hasNdkAndCmake && resolvedCmakeVersion != null) {
     externalNativeBuild {
       cmake {
         path = file("src/main/cpp/CMakeLists.txt")
-        version = "3.22.1"
+        version = resolvedCmakeVersion
       }
     }
   }

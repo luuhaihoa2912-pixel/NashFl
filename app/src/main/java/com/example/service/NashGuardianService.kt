@@ -115,6 +115,7 @@ class NashGuardianService : Service() {
                 )
 
                 if (shouldThermalRestore) {
+                    shizuku.awaitReady(3500L)
                     optimizer.restoreDefaults("Nhiet do dat ${String.format("%.1f", tempC)}°C")
                     updateNotification("Da tu khoi phuc: nhiet do ${String.format("%.1f", tempC)}°C")
                     delay(1500L)
@@ -131,6 +132,7 @@ class NashGuardianService : Service() {
                     } else if (sawFreeFireInForeground && topPkg != null && topPkg != packageName) {
                         consecutiveNonGameChecks++
                         if (consecutiveNonGameChecks >= 2) {
+                            shizuku.awaitReady(3500L)
                             optimizer.restoreDefaults("Da thoat Free Fire")
                             updateNotification("Da tu khoi phuc sau khi thoat game")
                             delay(1500L)
